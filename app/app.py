@@ -15,6 +15,7 @@ sys.path.append(str(Path(__file__).resolve().parents[1] / "src"))
 
 from affordability import limiting_factor, max_mortgage, max_price
 from ask import MAX_QUESTION_LENGTH, ask
+from rate_limit import RateLimiter
 from charts import county_map, trend_chart
 from db import get_engine
 
@@ -25,6 +26,8 @@ CENTRAL_BANK_URL = (
 MAX_COUNTIES_ON_CHART = 4
 EXAMPLE_INCOME = 45_000  # the calculator's starting values, also used in the key finding
 EXAMPLE_DEPOSIT = 30_000
+QUESTIONS_PER_VISITOR_PER_HOUR = 10
+QUESTIONS_PER_DAY = 200  # for the whole app, so the AI bill can't run away
 EXAMPLE_QUESTIONS = [
     "Which county is the most affordable for young people in 2025?",
     "Which 5 counties had the biggest price rise in 2025?",
@@ -38,6 +41,12 @@ st.set_page_config(page_title="Irish Home Affordability", page_icon="🏠", layo
 def load_table(table: str) -> pd.DataFrame:
     """Read a mart table. Cached for an hour so we don't hit the db on every click."""
     return pd.read_sql(f"select * from analytics.{table}", get_engine())
+
+
+@st.cache_resource
+def app_limit() -> RateLimiter:
+    """One limiter shared by every visitor, so the AI bill has a hard daily ceiling."""
+    return RateLimiter(QUESTIONS_PER_DAY, 24 * 3600)
 
 
 @st.cache_data(ttl=3600, max_entries=200, show_spinner=False)
@@ -245,9 +254,23 @@ with st.container(horizontal=True):
     for example in EXAMPLE_QUESTIONS:
         st.button(example, on_click=ask_example, args=(example,))
 
+# every question costs a little on bedrock, so cap it per visitor and for the whole app.
+# refreshing the page gets a visitor a fresh limit, which is why the app-wide one is there too
+visitor_limit = st.session_state.setdefault("ask_limiter", RateLimiter(QUESTIONS_PER_VISITOR_PER_HOUR, 3600))
+
 if st.session_state.pop("ask_pending", False) and st.session_state.ask_box.strip():
-    with st.spinner("Working it out..."):
-        st.session_state.ask_result = cached_ask(st.session_state.ask_box.strip())
+    if visitor_limit.remaining() == 0:
+        st.warning(f"You've asked {QUESTIONS_PER_VISITOR_PER_HOUR} questions in the last hour. "
+                   "Please try again a bit later.", icon=":material/hourglass_top:")
+    elif not app_limit().allow():
+        st.warning("Ask the data has answered as many questions as it can today. Please try again tomorrow.",
+                   icon=":material/hourglass_top:")
+    else:
+        visitor_limit.allow()
+        with st.spinner("Working it out..."):
+            st.session_state.ask_result = cached_ask(st.session_state.ask_box.strip())
+
+st.caption(f"{visitor_limit.remaining()} of {QUESTIONS_PER_VISITOR_PER_HOUR} questions left this hour.")
 
 result = st.session_state.get("ask_result")
 if result:

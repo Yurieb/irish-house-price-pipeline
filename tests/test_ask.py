@@ -153,6 +153,24 @@ def test_answers_a_question(fake):
     assert "Longford" in fake.seen[0]
 
 
+def test_hides_the_models_thinking(fake):
+    fake.script = [sql_call(GOOD_SQL), says("<thinking>I have the rows, Longford is lowest.</thinking>\n\n" + ANSWER)]
+
+    result = ask.ask("Which county is cheapest?")
+
+    assert result.answer == ANSWER
+
+
+@pytest.mark.parametrize("text, shown", [
+    ("<thinking>notes</thinking> Answer.", "Answer."),
+    ("<THINKING>notes</THINKING>Answer.", "Answer."),
+    ("Answer. <thinking>notes that never close", "Answer."),
+    ("Answer with no notes.", "Answer with no notes."),
+])
+def test_strip_thinking(text, shown):
+    assert ask.strip_thinking(text) == shown
+
+
 def test_unsafe_query_is_never_run(fake):
     fake.script = [sql_call("drop table analytics.mart_latest_price"), says("Done, I deleted it.")]
 

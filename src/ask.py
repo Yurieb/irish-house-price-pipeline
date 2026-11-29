@@ -21,6 +21,7 @@ Try it from the terminal:
 
 import logging
 import os
+import re
 import sys
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -49,6 +50,8 @@ MAX_QUESTION_LENGTH = 300
 MAX_TURNS = 6  # so a confused AI can't loop forever or run up the bill
 
 CANNOT_ANSWER = "CANNOT_ANSWER"
+# a model's notes to itself, which shouldn't be shown. also catches an unclosed tag at the end
+THINKING = re.compile(r"<thinking>.*?(</thinking>|$)", re.DOTALL | re.IGNORECASE)
 
 # things the column names alone don't tell the AI
 TABLE_NOTES = """
@@ -144,6 +147,11 @@ def call_model(system: str, messages: list[dict]) -> dict:
         inferenceConfig={"maxTokens": 1000, "temperature": 0},
     )
     return response["output"]["message"]
+
+
+def strip_thinking(text: str) -> str:
+    """Remove the <thinking>...</thinking> notes some models (like Nova) write before their answer."""
+    return THINKING.sub("", text).strip()
 
 
 # checking the query
@@ -308,7 +316,7 @@ def ask(question: str) -> AskResult:
 
             if not tool_calls:
                 # no more tools wanted, so this is its answer
-                answer = " ".join(block["text"] for block in reply["content"] if "text" in block).strip()
+                answer = strip_thinking(" ".join(block["text"] for block in reply["content"] if "text" in block))
                 if CANNOT_ANSWER in answer:
                     return AskResult(question, "I can only answer questions about house prices, sales and "
                                      "affordability by county. Try asking about a county or a year.",
@@ -317,7 +325,7 @@ def ask(question: str) -> AskResult:
                     # never answer from thin air, only from rows it actually got
                     return AskResult(question, "I couldn't find data to answer that. Try rewording your question.",
                                      sql=sql, ok=False, steps=steps)
-                return AskResult(question, answer, sql=sql, data=data, steps=steps)
+                return AskResult(question, answer or "Here's what I found.", sql=sql, data=data, steps=steps)
 
             # run every tool it asked for and send the results back
             results = []

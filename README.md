@@ -7,7 +7,7 @@ young person afford a home?**
 
 **Live app:** https://irish-house-price-pipeline-aebk9dcxyvrcgpijabkrxy.streamlit.app
 
-![The app: affordability calculator, county map and price table](docs/app_screenshot.png)
+![The app: key finding, affordability calculator, county map, price trends and Ask the data answering a question](docs/app_screenshot.png)
 
 ## Key finding
 
@@ -96,6 +96,10 @@ a one-line config change.
    each rebuild.
 3. **The AWS key can only call the model.** The app's IAM user has a single permission,
    `bedrock:InvokeModel`.
+4. **Usage is capped, so the bill can't run away.** A sliding window
+   [rate limiter](src/rate_limit.py) allows 10 questions per visitor per hour and 200 per day
+   for the whole app. The daily cap also covers people who refresh the page to get a new
+   session.
 
 Answers are cached for an hour so repeat questions cost nothing, and any failure (AI service
 down, bad query, timeout) shows a friendly message instead of an error.
