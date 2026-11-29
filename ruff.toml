@@ -11,4 +11,4 @@ select = ["F", "E", "B", "I"]
 [lint.isort]
 # src/ and app/ are on the path when the app and tests run, so treat them as our own code
 known-first-party = ["affordability", "ask", "charts", "clean", "db", "evaluate_ask", "ingest", "load",
-                     "rate_limit", "create_readonly_user"]
+                     "rate_limit", "create_readonly_user", "mcp_server"]

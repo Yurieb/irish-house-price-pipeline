@@ -70,6 +70,23 @@ limiter. It connects as the read-only database user and passes values as query p
 county name can never change the SQL. Bad input gets a 422 automatically. 17 tests cover it,
 with the database and the agent mocked.
 
+### MCP server
+
+[`src/mcp_server.py`](src/mcp_server.py) offers the agent's tools over the
+[Model Context Protocol](https://modelcontextprotocol.io), so any AI assistant that supports MCP
+can explore and query the data itself:
+
+| Tool | What it does |
+|---|---|
+| `describe_tables` | The mart tables, their columns, and notes on what they mean |
+| `run_sql` | Runs a SELECT and returns the rows |
+| `distinct_values` | Lists the values in a column, e.g. how counties are written |
+| `affordability` | The Central Bank mortgage rules for an income and deposit |
+
+It reuses the same code as the agent, so every query still goes through `check_sql` and the
+read-only database user, and a negative income is rejected by the input schema. The tools are
+marked read-only for the assistant. 10 tests connect to it in memory with the database faked.
+
 ### Deployment and automation
 
 - **Database:** PostgreSQL on **AWS RDS**.
@@ -151,7 +168,7 @@ What the numbers hide:
 
 Full results for the latest run are in [docs/ask_evaluation.md](docs/ask_evaluation.md).
 
-The feature also has 39 pytest tests covering the safety checks, the agent loop, recovering from
+The feature also has 44 pytest tests covering the safety checks, the agent loop, recovering from
 mistakes and error handling, with Bedrock and the database mocked so they run free in CI.
 
 ## Data sources
@@ -180,18 +197,18 @@ model. It also leaves out stamp duty, fees and schemes such as Help to Buy.
 
 ## Tech stack
 
-Python, pandas, PostgreSQL, SQLAlchemy, dbt, pytest, Streamlit, Altair, FastAPI, Docker,
+Python, pandas, PostgreSQL, SQLAlchemy, dbt, pytest, Streamlit, Altair, FastAPI, MCP, Docker,
 GitHub Actions, AWS (RDS, Bedrock, IAM), boto3, sqlglot, ruff.
 
 ## Project structure
 
 ```
-src/       ingest, clean and load scripts, the ask the data engine and its evaluation
+src/       ingest, clean and load scripts, the ask the data agent, its evaluation and the MCP server
 sql/       database schema and the read-only user
 dbt/       dbt models: staging views and mart tables, with tests
 app/       Streamlit web app
 api/       FastAPI REST API
-tests/     pytest tests: cleaning, data quality, mortgage rules, ask the data, rate limiting, the API
+tests/     pytest tests: cleaning, data quality, mortgage rules, ask the data, rate limiting, the API, MCP
 docs/      screenshot and the evaluation report
 data/      raw and cleaned data files (not committed)
 .github/   CI and monthly refresh workflows
@@ -251,6 +268,16 @@ uvicorn api.main:app --reload
 ```
 
 Then open http://127.0.0.1:8000/docs to try the endpoints in the browser.
+
+### The MCP server
+
+Also uses the read-only database user. To add it to Claude Code, from the project folder:
+
+```powershell
+claude mcp add house-prices -- "$PWD\.venv\Scripts\python.exe" "$PWD\src\mcp_server.py"
+```
+
+Then ask Claude something like *"Using the house-prices tools, which counties got cheaper in 2012?"*
 
 ### Tests and linting
 

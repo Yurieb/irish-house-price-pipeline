@@ -25,3 +25,6 @@ sqlglot==30.33.0
 # REST API
 fastapi==0.165.0
 uvicorn==0.54.0
+
+# MCP server, so AI assistants can use the data tools
+mcp==2.3.0

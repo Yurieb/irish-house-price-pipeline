@@ -260,7 +260,7 @@ def tool_run_sql(query: str) -> tuple[str, Step, pd.DataFrame | None]:
     if data.empty:
         return ("The query ran but returned no rows. Check the table and the filter values.",
                 Step("run_sql", checked, "no rows", False), data)
-    shown = data.head(ROWS_SHOWN_TO_AI).to_csv(index=False)
+    shown = data.head(ROWS_SHOWN_TO_AI).to_csv(index=False, lineterminator="\n")  # not \r\n on windows
     more = f"\n({len(data)} rows in total, first {ROWS_SHOWN_TO_AI} shown)" if len(data) > ROWS_SHOWN_TO_AI else ""
     rows = f"{len(data)} row{'s' if len(data) != 1 else ''}"
     return shown + more, Step("run_sql", checked, rows, True), data
