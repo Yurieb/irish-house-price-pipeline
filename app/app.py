@@ -15,9 +15,9 @@ sys.path.append(str(Path(__file__).resolve().parents[1] / "src"))
 
 from affordability import limiting_factor, max_mortgage, max_price
 from ask import MAX_QUESTION_LENGTH, ask
-from rate_limit import RateLimiter
 from charts import county_map, trend_chart
 from db import get_engine
+from rate_limit import RateLimiter
 
 CENTRAL_BANK_URL = (
     "https://www.centralbank.ie/financial-system/financial-stability/"
@@ -28,6 +28,26 @@ EXAMPLE_INCOME = 45_000  # the calculator's starting values, also used in the ke
 EXAMPLE_DEPOSIT = 30_000
 QUESTIONS_PER_VISITOR_PER_HOUR = 10
 QUESTIONS_PER_DAY = 200  # for the whole app, so the AI bill can't run away
+MAP_HEIGHT = 640
+
+# friendly names for the mart columns when they turn up in an Ask the data result
+ASK_COLUMNS = {
+    "county": ("County", None),
+    "year": ("Year", "%d"),
+    "median_price": ("Median price", "euro"),
+    "previous_median_price": ("Previous year's median price", "euro"),
+    "change_eur": ("Change", "euro"),
+    "change_pct": ("Change (%)", "%.1f%%"),
+    "sales_count": ("Sales", "%,d"),
+    "median_earnings_age_25_29": ("Median earnings, age 25–29", "euro"),
+    "median_earnings_all_ages": ("Median earnings, all ages", "euro"),
+    "median_gross_household_income": ("Median household income", "euro"),
+    "price_to_earnings_age_25_29": ("Price ÷ earnings, age 25–29", "%.1f"),
+    "price_to_earnings_all_ages": ("Price ÷ earnings, all ages", "%.1f"),
+    "price_to_household_income": ("Price ÷ household income", "%.1f"),
+    "period_start": ("From", None),
+    "period_end": ("To", None),
+}
 EXAMPLE_QUESTIONS = [
     "Which county is the most affordable for young people in 2025?",
     "Which 5 counties had the biggest price rise in 2025?",
@@ -53,6 +73,20 @@ def app_limit() -> RateLimiter:
 def cached_ask(question: str):
     """Same question within the hour gets the saved answer instead of another AI call."""
     return ask(question)
+
+
+def ask_column_config(columns) -> dict:
+    """Labels and number formats for an Ask the data result. Columns the AI named itself get tidied up."""
+    config = {}
+    for name in columns:
+        label, number_format = ASK_COLUMNS.get(name, (name.replace("_", " ").capitalize(), None))
+        if number_format == "euro":
+            config[name] = st.column_config.NumberColumn(label, format="euro", step=1)
+        elif number_format:
+            config[name] = st.column_config.NumberColumn(label, format=number_format)
+        else:
+            config[name] = label
+    return config
 
 
 def euro(amount: float) -> str:
@@ -136,10 +170,11 @@ with results:
             f"gross income, which is {euro(mortgage)}, plus your deposit."
         )
 
-map_column, table_column = st.columns([3, 2], gap="large")
+map_column, table_column = st.columns(2, gap="large")
 
 with map_column:
-    st.altair_chart(county_map(latest), width="stretch")
+    # ireland is tall and narrow, so the map's height is what sets its size
+    st.altair_chart(county_map(latest, height=MAP_HEIGHT), width="stretch")
 
 with table_column:
     table = latest.sort_values("median_price")[["county", "median_price", "sales_count", "affordable"]]
@@ -147,13 +182,14 @@ with table_column:
     st.dataframe(
         table,
         hide_index=True,
-        height=520,
+        height=MAP_HEIGHT,
         column_config={
             "county": "County",
-            "median_price": st.column_config.NumberColumn("Median price", format="€%,.0f"),
+            # the euro format puts the minus sign in front, -€5,000 rather than €-5,000
+            "median_price": st.column_config.NumberColumn("Median price", format="euro", step=1),
             "sales_count": st.column_config.NumberColumn("Sales", format="%,d"),
             "affordable": st.column_config.CheckboxColumn("Within budget"),
-            "gap": st.column_config.NumberColumn("Budget minus price", format="€%,.0f"),
+            "gap": st.column_config.NumberColumn("Budget minus price", format="euro", step=1),
         },
     )
 
@@ -281,7 +317,8 @@ if result:
         st.warning(result.answer)
 
     if result.data is not None and not result.data.empty:
-        st.dataframe(result.data, hide_index=True, alt=f"Query result for: {result.question}")
+        st.dataframe(result.data, hide_index=True, alt=f"Query result for: {result.question}",
+                     column_config=ask_column_config(result.data.columns))
     if result.steps:
         label = f"How it worked it out ({len(result.steps)} step{'s' if len(result.steps) != 1 else ''})"
         with st.expander(label, icon=":material/code:"):

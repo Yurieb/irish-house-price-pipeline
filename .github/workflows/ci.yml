@@ -20,7 +20,11 @@ jobs:
           cache: pip
 
       - name: Install packages
-        run: pip install -r requirements.txt
+        run: pip install -r requirements.txt -r requirements-dev.txt
+
+      # flags bugs like unused or undefined names before any code runs. rules are in ruff.toml
+      - name: Lint
+        run: ruff check .
 
       # the data quality tests skip themselves here because the data files are not in the repo
       - name: Run tests

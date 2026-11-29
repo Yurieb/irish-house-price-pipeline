@@ -1,0 +1,4 @@
+# Tools for development and CI only, the live app doesn't need these.
+#   pip install -r requirements.txt -r requirements-dev.txt
+ruff==0.17.6
+httpx2==2.16.2  # used by FastAPI's test client in tests/test_api.py

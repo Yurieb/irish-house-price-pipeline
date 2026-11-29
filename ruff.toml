@@ -1,0 +1,14 @@
+# ruff checks the code on every push (see .github/workflows/ci.yml). run it yourself with:
+#   ruff check .
+line-length = 120
+extend-exclude = ["dbt", "data"]
+
+[lint]
+# F: real bugs like undefined or unused names, E: basic style errors,
+# B: common python traps, I: imports in a tidy order
+select = ["F", "E", "B", "I"]
+
+[lint.isort]
+# src/ and app/ are on the path when the app and tests run, so treat them as our own code
+known-first-party = ["affordability", "ask", "charts", "clean", "db", "evaluate_ask", "ingest", "load",
+                     "rate_limit", "create_readonly_user"]

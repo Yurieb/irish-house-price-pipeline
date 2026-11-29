@@ -165,7 +165,7 @@ def check_sql(query: str) -> str:
     try:
         statements = [s for s in sqlglot.parse(query, read="postgres") if s is not None]
     except sqlglot.errors.ParseError:
-        raise UnsafeQueryError("The query isn't valid SQL.")
+        raise UnsafeQueryError("The query isn't valid SQL.") from None
 
     if len(statements) != 1:
         raise UnsafeQueryError("Only one statement is allowed.")

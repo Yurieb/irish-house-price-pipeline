@@ -16,7 +16,7 @@ NOT_AFFORDABLE_COLOUR = "#d9d8d2"
 MAP_BORDER_COLOUR = "#fcfcfb"
 
 
-def county_map(prices: pd.DataFrame) -> alt.Chart:
+def county_map(prices: pd.DataFrame, height: int = 520) -> alt.Chart:
     """Map of the 26 counties, coloured by whether the buyer can afford them.
 
     prices needs columns: county, median_price, affordable
@@ -50,7 +50,7 @@ def county_map(prices: pd.DataFrame) -> alt.Chart:
             ],
         )
         .project(type="mercator")
-        .properties(height=520)
+        .properties(height=height)
     )
 
 

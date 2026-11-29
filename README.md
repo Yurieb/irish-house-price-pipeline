@@ -37,8 +37,10 @@ flowchart LR
     ingest[ingest.py<br>download] --> clean[clean.py<br>pandas] --> load[load.py<br>Postgres raw schema]
     load --> dbt[dbt<br>staging views and mart tables]
     dbt --> app[Streamlit app]
+    dbt --> api[REST API<br>FastAPI]
     dbt --> ask[Ask the data<br>Amazon Bedrock]
     ask --> app
+    ask --> api
 ```
 
 | Step | What happens | Tools |
@@ -48,12 +50,31 @@ flowchart LR
 | Load | Loads the clean files into a `raw` schema in PostgreSQL | SQLAlchemy |
 | Transform | Staging views tidy each source, then four mart tables give median prices, yearly change, affordability ratios and the latest 12 months by county. dbt tests check keys, nulls and accepted values | dbt |
 | Serve | The Streamlit app reads only the mart tables, cached for an hour | Streamlit, Altair |
+| API | The same data, calculator and agent as JSON for other programs | FastAPI |
+
+### REST API
+
+[`api/main.py`](api/main.py) serves the data to other programs as JSON. FastAPI checks every
+input from the type hints and writes interactive docs at `/docs`.
+
+| Endpoint | Returns |
+|---|---|
+| `GET /health` | `{"status": "ok"}` |
+| `GET /counties` | Every county's median price and sales over the last 12 months |
+| `GET /counties/{county}/prices` | One county's median price and yearly change since 2010 (404 if unknown) |
+| `GET /affordability?income=45000&deposit=30000` | Max mortgage and price under the Central Bank rules, what limits you, and the counties within budget |
+| `POST /ask` | The agent's answer, result rows and steps (10 questions an hour per client, 429 after that) |
+
+It reuses the app's code rather than copying it: the mortgage rules, the agent and the rate
+limiter. It connects as the read-only database user and passes values as query parameters, so a
+county name can never change the SQL. Bad input gets a 422 automatically. 17 tests cover it,
+with the database and the agent mocked.
 
 ### Deployment and automation
 
 - **Database:** PostgreSQL on **AWS RDS**.
 - **App:** **Streamlit Community Cloud**, with credentials stored in Streamlit secrets.
-- **CI:** a **GitHub Actions** workflow runs pytest and `dbt parse` on every push.
+- **CI:** a **GitHub Actions** workflow runs the **ruff** linter, pytest and `dbt parse` on every push.
 - **Monthly refresh:** a scheduled GitHub Actions workflow re-runs the whole pipeline against RDS
   on the 1st of each month, so the app stays up to date with no manual work.
 - **Docker:** `docker compose up --build` runs the database, the pipeline and the app locally
@@ -159,8 +180,8 @@ model. It also leaves out stamp duty, fees and schemes such as Help to Buy.
 
 ## Tech stack
 
-Python, pandas, PostgreSQL, SQLAlchemy, dbt, pytest, Streamlit, Altair, Docker,
-GitHub Actions, AWS (RDS, Bedrock, IAM), boto3, sqlglot.
+Python, pandas, PostgreSQL, SQLAlchemy, dbt, pytest, Streamlit, Altair, FastAPI, Docker,
+GitHub Actions, AWS (RDS, Bedrock, IAM), boto3, sqlglot, ruff.
 
 ## Project structure
 
@@ -169,7 +190,8 @@ src/       ingest, clean and load scripts, the ask the data engine and its evalu
 sql/       database schema and the read-only user
 dbt/       dbt models: staging views and mart tables, with tests
 app/       Streamlit web app
-tests/     pytest tests: cleaning, data quality, mortgage rules, ask the data
+api/       FastAPI REST API
+tests/     pytest tests: cleaning, data quality, mortgage rules, ask the data, rate limiting, the API
 docs/      screenshot and the evaluation report
 data/      raw and cleaned data files (not committed)
 .github/   CI and monthly refresh workflows
@@ -220,8 +242,20 @@ python src/ask.py "Which county had the highest median price in 2025?"
 python src/evaluate_ask.py                # the 20-question score
 ```
 
-### Tests
+### The API
+
+Uses the read-only database user, so it needs the `ASK_POSTGRES_*` settings too.
 
 ```powershell
+uvicorn api.main:app --reload
+```
+
+Then open http://127.0.0.1:8000/docs to try the endpoints in the browser.
+
+### Tests and linting
+
+```powershell
+pip install -r requirements-dev.txt
 pytest -v
+ruff check .
 ```
