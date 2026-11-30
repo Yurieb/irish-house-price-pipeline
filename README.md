@@ -80,12 +80,13 @@ can explore and query the data itself:
 |---|---|
 | `describe_tables` | The mart tables, their columns, and notes on what they mean |
 | `run_sql` | Runs a SELECT and returns the rows |
+| `search_data_dictionary` | Finds tables and columns by meaning, using the data dictionary |
 | `distinct_values` | Lists the values in a column, e.g. how counties are written |
 | `affordability` | The Central Bank mortgage rules for an income and deposit |
 
 It reuses the same code as the agent, so every query still goes through `check_sql` and the
 read-only database user, and a negative income is rejected by the input schema. The tools are
-marked read-only for the assistant. 10 tests connect to it in memory with the database faked.
+marked read-only for the assistant. 11 tests connect to it in memory with the database faked.
 
 ### Deployment and automation
 
@@ -105,6 +106,7 @@ tool to call, looks at the result, and keeps going until it can answer.
 | Tool | What it does |
 |---|---|
 | `run_sql` | Runs a SELECT on the mart tables and returns the rows |
+| `search_data_dictionary` | Finds the tables and columns whose descriptions match a meaning (RAG, see below) |
 | `distinct_values` | Lists the values in one column, e.g. how counties are spelled or which years exist |
 
 ```
@@ -121,6 +123,27 @@ data**: if it hasn't run a query that returned rows, the app says it couldn't fi
 The model is **Amazon Nova Pro** on **Amazon Bedrock**, chosen because it scored best in the
 evaluation below. It is called with tool use through boto3's Converse API, so changing model is
 a one-line config change.
+
+### Data dictionary (RAG)
+
+Every mart table and column has a description in dbt's
+[`_marts.yml`](dbt/models/marts/_marts.yml). Those descriptions are the single source of truth
+for the dbt docs and for search. [`src/build_dictionary.py`](src/build_dictionary.py) turns each
+one into an embedding with **Amazon Titan Text Embeddings** and stores it in Postgres with
+**pgvector**. The `search_data_dictionary` tool embeds a question and returns the closest
+definitions by cosine similarity, so *"family income"* finds `median_gross_household_income` and
+*"prices right now"* finds `mart_latest_price`, with no words in common.
+
+Building it also improved the documentation. A search for *"houses sold in a year"* first missed
+`sales_count`, because it was described as *"number of sales the median is based on"*. Rewording
+it to *"number of homes sold"* fixed the search. A test fails if any mart table or column is left
+without a description.
+
+**What I measured:** with only four tables, the whole schema fits in the agent's instructions,
+so on the 20-question evaluation it never needed to search and still scored 20/20. Retrieval
+matters at scale. On a platform with hundreds of tables the definitions can't all go in the
+prompt, so the agent has to look up the relevant ones first. Tests check that it can search and
+then query with what it found.
 
 **Security comes in layers**, so one mistake can't do damage on its own:
 
@@ -163,12 +186,13 @@ What the numbers hide:
 - **As an agent, Nova Lite solved the Cork question**, recovering after 4 tool calls, but on a
   different question it tried to answer without running any query. The no-data-no-answer rule
   blocked it, so the app said it couldn't find the answer instead of risking a made-up number.
-- **Nova Pro** got 20/20 both ways. As an agent it needed 21 tool calls for 20 questions, and
-  recovered by itself once when a query didn't work.
+- **Nova Pro** got 20/20 both ways, and again after the data dictionary was added. As an agent it
+  needs about one tool call per question, and in one run it recovered by itself when a query
+  didn't work.
 
 Full results for the latest run are in [docs/ask_evaluation.md](docs/ask_evaluation.md).
 
-The feature also has 44 pytest tests covering the safety checks, the agent loop, recovering from
+The feature also has 49 pytest tests covering the safety checks, the data dictionary, the agent loop, recovering from
 mistakes and error handling, with Bedrock and the database mocked so they run free in CI.
 
 ## Data sources
@@ -198,12 +222,12 @@ model. It also leaves out stamp duty, fees and schemes such as Help to Buy.
 ## Tech stack
 
 Python, pandas, PostgreSQL, SQLAlchemy, dbt, pytest, Streamlit, Altair, FastAPI, MCP, Docker,
-GitHub Actions, AWS (RDS, Bedrock, IAM), boto3, sqlglot, ruff.
+GitHub Actions, AWS (RDS, Bedrock, IAM), Amazon Titan embeddings, pgvector, boto3, sqlglot, ruff.
 
 ## Project structure
 
 ```
-src/       ingest, clean and load scripts, the ask the data agent, its evaluation and the MCP server
+src/       ingest, clean and load scripts, the ask the data agent, its evaluation, the data dictionary and the MCP server
 sql/       database schema and the read-only user
 dbt/       dbt models: staging views and mart tables, with tests
 app/       Streamlit web app
@@ -268,6 +292,15 @@ uvicorn api.main:app --reload
 ```
 
 Then open http://127.0.0.1:8000/docs to try the endpoints in the browser.
+
+### The data dictionary
+
+Once, and again whenever the descriptions in `_marts.yml` change. It runs as the main database
+user, because adding the pgvector extension needs more than read access:
+
+```powershell
+python src/build_dictionary.py
+```
 
 ### The MCP server
 

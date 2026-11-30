@@ -1,9 +1,10 @@
 """Answer plain-English questions about the house price data, using an AI agent.
 
 How it works:
-  The AI gets the question, the mart table layouts and two tools:
-    run_sql          run a SELECT on the mart tables and see the rows
-    distinct_values  see the values in one column, e.g. how counties are spelled or which years exist
+  The AI gets the question, the mart table layouts and three tools:
+    run_sql                 run a SELECT on the mart tables and see the rows
+    search_data_dictionary  find the tables and columns whose descriptions match a meaning (RAG, pgvector)
+    distinct_values         see the values in one column, e.g. how counties are spelled or which years exist
   It decides which tool to call, looks at the result, and keeps going until it can
   answer in one or two sentences. If a query is rejected, errors or finds no rows,
   it sees that and can try something else. It gets 6 turns at most.
@@ -19,6 +20,7 @@ Try it from the terminal:
     python src/ask.py "Which county had the highest median price in 2025?"
 """
 
+import json
 import logging
 import os
 import re
@@ -49,6 +51,13 @@ TIMEOUT_MS = 5000
 MAX_QUESTION_LENGTH = 300
 MAX_TURNS = 6  # so a confused AI can't loop forever or run up the bill
 
+# the data dictionary: descriptions of every mart table and column, stored as embeddings with pgvector.
+# built by src/build_dictionary.py from the descriptions in dbt/models/marts/_marts.yml
+EMBEDDING_MODEL = "amazon.titan-embed-text-v2:0"
+EMBEDDING_SIZE = 1024
+DICTIONARY_TABLE = "docs.data_dictionary"
+DICTIONARY_MATCHES = 5
+
 CANNOT_ANSWER = "CANNOT_ANSWER"
 # a model's notes to itself, which shouldn't be shown. also catches an unclosed tag at the end
 THINKING = re.compile(r"<thinking>.*?(</thinking>|$)", re.DOTALL | re.IGNORECASE)
@@ -76,6 +85,7 @@ Notes:
 
 How to work:
 - Use the run_sql tool to get the data. Only SELECT queries on the tables above are allowed.
+- If you're not sure which table or column answers the question, search the data dictionary first.
 - If you're not sure how a value is written or which years exist, check with distinct_values first.
 - If a query is rejected, errors or returns no rows, work out why and try a different query.
 - Round ratios to 1 decimal place and prices to whole euro.
@@ -90,6 +100,16 @@ TOOLS = [
         "inputSchema": {"json": {
             "type": "object",
             "properties": {"query": {"type": "string", "description": "A single SELECT query."}},
+            "required": ["query"],
+        }},
+    }},
+    {"toolSpec": {
+        "name": "search_data_dictionary",
+        "description": "Search the descriptions of the tables and columns by meaning, for example "
+                       "'how affordable for young people' or 'homes sold in a year'. Returns the closest matches.",
+        "inputSchema": {"json": {
+            "type": "object",
+            "properties": {"query": {"type": "string", "description": "What you're looking for, in plain words."}},
             "required": ["query"],
         }},
     }},
@@ -147,6 +167,15 @@ def call_model(system: str, messages: list[dict]) -> dict:
         inferenceConfig={"maxTokens": 1000, "temperature": 0},
     )
     return response["output"]["message"]
+
+
+def embed(text_to_embed: str) -> list[float]:
+    """Turn text into a list of numbers that captures its meaning, so similar meanings end up close together."""
+    response = boto3.client("bedrock-runtime").invoke_model(
+        modelId=EMBEDDING_MODEL,
+        body=json.dumps({"inputText": text_to_embed, "dimensions": EMBEDDING_SIZE, "normalize": True}),
+    )
+    return json.loads(response["body"].read())["embedding"]
 
 
 def strip_thinking(text: str) -> str:
@@ -285,9 +314,39 @@ def tool_distinct_values(table: str, column: str) -> tuple[str, Step, None]:
     return listed, Step("distinct_values", detail, f"{len(values)} values", True), None
 
 
+def search_dictionary(query: str) -> list[dict]:
+    """The dictionary entries closest in meaning to the query. <=> is pgvector's cosine distance."""
+    vector = str(embed(query))
+    with reader_engine().connect() as connection:
+        rows = connection.execute(text(f"""
+            select table_name, column_name, description, 1 - (embedding <=> cast(:vector as vector)) as similarity
+            from {DICTIONARY_TABLE}
+            order by embedding <=> cast(:vector as vector)
+            limit {DICTIONARY_MATCHES}
+        """), {"vector": vector}).mappings().all()
+    return [dict(row) for row in rows]
+
+
+def tool_search_dictionary(query: str) -> tuple[str, Step, None]:
+    try:
+        matches = search_dictionary(query)
+    except (SQLAlchemyError, ClientError, BotoCoreError) as error:
+        log.warning("data dictionary search failed: %s", error)
+        problem = "The data dictionary isn't available right now. Use the table notes instead."
+        return problem, Step("search_data_dictionary", query, "not available", False), None
+    lines = [
+        f"- analytics.{m['table_name']}{'.' + m['column_name'] if m['column_name'] else ' (table)'}: "
+        f"{m['description']}"
+        for m in matches
+    ]
+    return "\n".join(lines), Step("search_data_dictionary", query, f"{len(matches)} matches", True), None
+
+
 def use_tool(name: str, tool_input: dict) -> tuple[str, Step, pd.DataFrame | None]:
     if name == "run_sql":
         return tool_run_sql(str(tool_input.get("query", "")))
+    if name == "search_data_dictionary":
+        return tool_search_dictionary(str(tool_input.get("query", "")))
     if name == "distinct_values":
         return tool_distinct_values(str(tool_input.get("table", "")), str(tool_input.get("column", "")))
     return f"There is no tool called {name}.", Step(name, "", "unknown tool", False), None

@@ -1,6 +1,6 @@
 # Ask the data: evaluation
 
-**20/20 correct** with `eu.amazon.nova-pro-v1:0` on 27 November 2026. The agent made 21 tool calls in total, and 1 question(s) had a call that didn't work (rejected, an error, or no rows) before it carried on.
+**20/20 correct** with `eu.amazon.nova-pro-v1:0` on 30 November 2026. The agent made 20 tool calls in total, and 0 question(s) had a call that didn't work (rejected, an error, or no rows) before it carried on.
 
 Made by `python src/evaluate_ask.py`. Right answers come from hand-written SQL run on the same database. An answer counts as correct when the right value is in the top row of the AI's result table, or for a list question, when it has exactly the same counties.
 
@@ -20,7 +20,7 @@ Made by `python src/evaluate_ask.py`. Right answers come from hand-written SQL r
 | 12 | By what percentage did the median price in Dublin change in 2024? | 9.8 | 9.8 | 1 | ✅ |
 | 13 | Which county had the biggest percentage price fall in 2012? | Laois | Laois, -26.3 | 1 | ✅ |
 | 14 | What is the median price in Leitrim over the last 12 months? | 230000.0 | 230000.0 | 1 | ✅ |
-| 15 | Which county has the highest median price over the last 12 months? | Dublin | Dublin, 500000.0 | 2 (1 didn't work) | ✅ |
+| 15 | Which county has the highest median price over the last 12 months? | Dublin | Dublin, 500000.0 | 1 | ✅ |
 | 16 | How many homes were sold in all of Ireland in 2023? | 59707.0 | 59707.0 | 1 | ✅ |
 | 17 | What were the median yearly earnings of 25 to 29 year olds in Mayo in 2025? | 40409 | 40409 | 1 | ✅ |
 | 18 | In which year was the median price in Dublin at its lowest? | 2012 | 2012.0, 215000.0 | 1 | ✅ |

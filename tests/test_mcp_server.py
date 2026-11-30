@@ -37,14 +37,15 @@ def call(tool, arguments=None):
     return anyio.run(go)
 
 
-def test_offers_four_read_only_tools():
+def test_offers_five_read_only_tools():
     async def go():
         async with Client(mcp_server.server) as client:
             return (await client.list_tools()).tools
 
     tools = anyio.run(go)
 
-    assert {tool.name for tool in tools} == {"describe_tables", "run_sql", "distinct_values", "affordability"}
+    assert {tool.name for tool in tools} == {"describe_tables", "run_sql", "search_data_dictionary",
+                                             "distinct_values", "affordability"}
     assert all(tool.annotations.read_only_hint for tool in tools)
 
 
@@ -87,6 +88,17 @@ def test_distinct_values_only_allows_real_columns(queries_run):
 
     assert "isn't a column of a mart table" in text
     assert queries_run == []
+
+
+def test_search_data_dictionary(monkeypatch):
+    monkeypatch.setattr(ask, "search_dictionary", lambda query: [
+        {"table_name": "mart_affordability", "column_name": "price_to_earnings_age_25_29",
+         "description": "Median price divided by median earnings of a 25 to 29 year old.", "similarity": 0.3},
+    ])
+
+    _, text = call("search_data_dictionary", {"query": "how affordable for young people"})
+
+    assert "analytics.mart_affordability.price_to_earnings_age_25_29" in text
 
 
 def test_affordability():

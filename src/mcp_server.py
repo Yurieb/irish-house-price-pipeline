@@ -6,7 +6,7 @@ Claude Desktop, IDEs, other agents) can explore and query the data itself.
 
 Every query still goes through check_sql and runs as the read-only database user with a
 5 second timeout, so connecting an assistant can't change or slow down the database.
-The tools don't call the AI themselves, so they cost nothing to run.
+The only tool that calls AWS is search_data_dictionary, which makes one small embedding call.
 
 Runs over stdio, so the assistant starts it as a program. To add it to Claude Code:
     claude mcp add house-prices -- <path to .venv python> <path to this file>
@@ -32,6 +32,7 @@ server = MCPServer(
     instructions=(
         "Data about Irish house prices and affordability by county, 2010 to 2026. "
         "Call describe_tables first to see the tables, then run_sql to query them. "
+        "search_data_dictionary finds tables and columns by meaning. "
         "Use distinct_values to check how values are written before filtering on them."
     ),
 )
@@ -54,6 +55,14 @@ def run_sql(query: str) -> str:
     Only single SELECT queries on the four mart tables are allowed, and results are capped at 100 rows.
     """
     output, _step, _rows = ask.tool_run_sql(query)
+    return output
+
+
+@server.tool(annotations=READ_ONLY)
+def search_data_dictionary(query: str) -> str:
+    """Search the descriptions of the tables and columns by meaning, e.g. 'how affordable for young people'
+    or 'homes sold in a year', and get the closest matches. Useful when you're not sure where something is."""
+    output, _step, _rows = ask.tool_search_dictionary(query)
     return output
 
 

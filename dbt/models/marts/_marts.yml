@@ -2,7 +2,9 @@ version: 2
 
 models:
   - name: mart_median_price
-    description: Median sale price and number of sales for each county and year.
+    description: >
+      Median sale price and number of homes sold for each county and calendar year, from 2010.
+      Use it for prices or sales in a particular year.
     columns:
       - name: county_year_key
         description: County and year joined together, for example "Dublin-2024". One row per key.
@@ -18,7 +20,7 @@ models:
         data_tests:
           - not_null
       - name: sales_count
-        description: Number of sales the median is based on.
+        description: Number of homes sold in the county that year. The median is based on these sales.
         data_tests:
           - not_null
       - name: median_price
@@ -47,12 +49,13 @@ models:
       - name: change_eur
         description: This year's median minus last year's, in euro.
       - name: change_pct
-        description: The change as a percentage of last year's median.
+        description: The change as a percentage of last year's median, so 5.2 means prices rose 5.2%.
 
   - name: mart_affordability
     description: >
       Price-to-income ratios for each county and year: how many years of income
-      the median home costs. Higher means less affordable.
+      the median home costs. Higher means less affordable. Use it for how affordable
+      housing is, especially for young people aged 25 to 29.
     columns:
       - name: county_year_key
         description: County and year joined together. One row per key.
@@ -87,7 +90,8 @@ models:
   - name: mart_latest_price
     description: >
       Median sale price for each county over the most recent 12 months of data.
-      Used by the app's affordability calculator.
+      Used by the app's affordability calculator. Use it for current prices, not for
+      a particular calendar year.
     columns:
       - name: county
         description: One of the 26 counties. One row per county.
@@ -103,7 +107,7 @@ models:
       - name: data_loaded_at
         description: When the sales data was last loaded into the database.
       - name: sales_count
-        description: Number of sales in the window.
+        description: Number of homes sold in the county in the last 12 months.
       - name: median_price
         description: Median sale price in euro, including VAT.
         data_tests:
