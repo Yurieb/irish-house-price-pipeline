@@ -1,10 +1,11 @@
 name: Keep app awake
 
 # Streamlit sleeps the app after about 12 hours with no visitors, so visit it every 6 hours.
+# Odd minute on purpose: GitHub can drop scheduled runs at the busy start of the hour.
 # Can also be run manually from the Actions tab
 on:
   schedule:
-    - cron: "0 */6 * * *"
+    - cron: "23 */6 * * *"
   workflow_dispatch:
 
 jobs:

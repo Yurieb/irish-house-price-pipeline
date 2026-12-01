@@ -1,9 +1,10 @@
 name: Monthly refresh
 
-# 06:00 UTC on the 1st of every month, or manually from the Actions tab
+# 06:17 UTC on the 1st of every month, or manually from the Actions tab.
+# Odd minute on purpose: GitHub can drop scheduled runs at the busy start of the hour
 on:
   schedule:
-    - cron: "0 6 1 * *"
+    - cron: "17 6 1 * *"
   workflow_dispatch:
 
 jobs:
