@@ -1,0 +1,30 @@
+name: Keep app awake
+
+# Streamlit sleeps the app after about 12 hours with no visitors, so visit it every 6 hours.
+# Can also be run manually from the Actions tab
+on:
+  schedule:
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+
+jobs:
+  wake:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      # only playwright is needed, not the whole project
+      - name: Install a headless browser
+        run: |
+          pip install playwright==1.65.2
+          playwright install --with-deps chromium
+
+      - name: Visit the app and wake it if it's asleep
+        run: python src/wake_app.py
