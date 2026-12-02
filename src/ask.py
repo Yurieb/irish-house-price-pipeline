@@ -51,6 +51,12 @@ TIMEOUT_MS = 5000
 MAX_QUESTION_LENGTH = 300
 MAX_TURNS = 6  # so a confused AI can't loop forever or run up the bill
 
+# postgres system functions that read the server or change the session. a select with no tables
+# can still call them, e.g. set_config('statement_timeout', '0', false) switches off the time limit,
+# and query_to_xml('...') runs a query hidden in a string
+BLOCKED_FUNCTIONS = {"set_config", "current_setting", "nextval", "setval", "txid_current"}
+BLOCKED_FUNCTION_PREFIXES = ("pg_", "lo_", "dblink")
+
 # the data dictionary: descriptions of every mart table and column, stored as embeddings with pgvector.
 # built by src/build_dictionary.py from the descriptions in dbt/models/marts/_marts.yml
 EMBEDDING_MODEL = "amazon.titan-embed-text-v2:0"
@@ -207,6 +213,11 @@ def check_sql(query: str) -> str:
     # catches a write hidden inside a WITH, e.g. with d as (delete from ...) select ...
     if statement.find(exp.Insert, exp.Update, exp.Delete, exp.Merge, exp.Drop, exp.Create, exp.Alter, exp.Command):
         raise UnsafeQueryError("The query tries to change data.")
+    # normal functions like round or extract have their own types, system ones come through as Anonymous
+    for function in statement.find_all(exp.Anonymous):
+        name = function.name.lower()
+        if name in BLOCKED_FUNCTIONS or name.startswith(BLOCKED_FUNCTION_PREFIXES) or "_to_xml" in name:
+            raise UnsafeQueryError(f"The query calls {name}, a database system function, which isn't allowed.")
 
     # names from WITH ... AS (...) are fine to select from
     cte_names = {cte.alias_or_name for cte in statement.find_all(exp.CTE)}
@@ -263,7 +274,10 @@ def table_schemas() -> str:
 
 
 def run_query(query: str) -> pd.DataFrame:
-    with reader_engine().connect() as connection:
+    with reader_engine().begin() as connection:
+        # connections get reused, so set the time limit again for every query.
+        # then even if a query changed it, the next one still gets 5 seconds
+        connection.execute(text(f"set local statement_timeout = {TIMEOUT_MS}"))
         return pd.read_sql(text(query), connection)
 
 
