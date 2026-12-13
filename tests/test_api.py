@@ -5,6 +5,7 @@ from datetime import date
 import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import OperationalError
 
 import api.main as api
 from ask import AskResult, Step
@@ -37,12 +38,103 @@ def client(monkeypatch):
     # fresh limits for every test
     monkeypatch.setattr(api, "client_limits", {})
     monkeypatch.setattr(api, "daily_limit", api.RateLimiter(api.QUESTIONS_PER_DAY, 24 * 3600))
+    # /ask is on unless a test switches it off
+    monkeypatch.delenv("ENABLE_ASK", raising=False)
     test_client = TestClient(api.app)
     test_client.queries = queries
     return test_client
 
 
 def test_health(client):
+    assert client.get("/health").json() == {"status": "ok"}
+
+
+# /health/ready, with a fake database connection
+
+class FakeConnection:
+    def __init__(self, error=None):
+        self.error = error
+        self.queries = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def execute(self, query):
+        if self.error:
+            raise self.error
+        self.queries.append(str(query))
+
+
+class FakeEngine:
+    def __init__(self, connection=None, connect_error=None):
+        self.connection = connection
+        self.connect_error = connect_error
+
+    def connect(self):
+        if self.connect_error:
+            raise self.connect_error
+        return self.connection
+
+
+def test_ready_when_the_database_answers(client, monkeypatch):
+    connection = FakeConnection()
+    monkeypatch.setattr(api, "ready_engine", lambda: FakeEngine(connection))
+
+    response = client.get("/health/ready")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok", "database": "ok"}
+    assert connection.queries == ["select 1"]
+
+
+@pytest.mark.parametrize("engine", [
+    FakeEngine(connect_error=OperationalError("connect", {}, Exception("timeout expired"))),  # can't reach it
+    FakeEngine(FakeConnection(error=OperationalError("select 1", {}, Exception("canceling statement")))),  # too slow
+])
+def test_not_ready_when_the_database_fails(client, monkeypatch, engine):
+    monkeypatch.setattr(api, "ready_engine", lambda: engine)
+
+    response = client.get("/health/ready")
+
+    assert response.status_code == 503
+    assert response.json() == {"status": "unavailable", "database": "unreachable"}
+
+
+def test_not_ready_when_database_settings_are_missing(client, monkeypatch):
+    # e.g. a new Azure app with no POSTGRES_* settings yet: a 503, not a crash
+    for name in ["ASK_POSTGRES_USER", "ASK_POSTGRES_PASSWORD", "POSTGRES_HOST", "POSTGRES_PORT", "POSTGRES_DB"]:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr("db.load_dotenv", lambda: None)  # don't read a local .env
+    api.ready_engine.cache_clear()
+
+    assert client.get("/health/ready").status_code == 503
+    api.ready_engine.cache_clear()
+
+
+def test_ready_check_gives_up_after_3_seconds(monkeypatch):
+    calls = []
+    monkeypatch.setattr(api, "get_engine", lambda *args, **kwargs: calls.append((args, kwargs)))
+    api.ready_engine.cache_clear()
+
+    api.ready_engine()
+    api.ready_engine.cache_clear()
+
+    args, kwargs = calls[0]
+    assert args == ("ASK_POSTGRES_USER", "ASK_POSTGRES_PASSWORD")  # the same read-only login as the endpoints
+    assert kwargs["connect_args"]["connect_timeout"] == 3
+    assert kwargs["connect_args"]["options"] == "-c statement_timeout=3000"
+
+
+def test_health_stays_fast_and_never_touches_the_database(client, monkeypatch):
+    def no_database():
+        raise AssertionError("/health must not use the database")
+
+    monkeypatch.setattr(api, "ready_engine", no_database)
+    monkeypatch.setattr(api, "fetch", no_database)
+
     assert client.get("/health").json() == {"status": "ok"}
 
 
@@ -152,3 +244,44 @@ def test_ask_has_a_daily_limit_for_everyone(client, fake_agent, monkeypatch):
     statuses = [client.post("/ask", json={"question": "Hi?"}).status_code for _ in range(3)]
 
     assert statuses == [200, 200, 429]
+
+
+# ENABLE_ASK switch
+
+@pytest.mark.parametrize("value", ["false", "FALSE", " False ", "0", "no", "off"])
+def test_ask_can_be_switched_off(client, fake_agent, monkeypatch, value):
+    monkeypatch.setenv("ENABLE_ASK", value)
+
+    response = client.post("/ask", json={"question": "Which county is cheapest?"})
+
+    assert response.status_code == 503
+    assert "switched off" in response.json()["detail"]
+    assert fake_agent == []  # Bedrock was never called
+
+
+@pytest.mark.parametrize("value", ["true", "TRUE", "1", "yes"])
+def test_ask_is_on_when_enabled(client, fake_agent, monkeypatch, value):
+    monkeypatch.setenv("ENABLE_ASK", value)
+
+    assert client.post("/ask", json={"question": "Which county is cheapest?"}).status_code == 200
+
+
+def test_ask_is_on_by_default(client, fake_agent):
+    # the fixture removes ENABLE_ASK, so this is the default
+    assert client.post("/ask", json={"question": "Which county is cheapest?"}).status_code == 200
+
+
+def test_switched_off_ask_does_not_use_up_the_rate_limit(client, fake_agent, monkeypatch):
+    monkeypatch.setenv("ENABLE_ASK", "false")
+    for _ in range(12):
+        client.post("/ask", json={"question": "Hi?"})
+    monkeypatch.setenv("ENABLE_ASK", "true")
+
+    assert client.post("/ask", json={"question": "Hi?"}).status_code == 200
+
+
+def test_other_endpoints_work_with_ask_switched_off(client, monkeypatch):
+    monkeypatch.setenv("ENABLE_ASK", "false")
+
+    assert client.get("/counties").status_code == 200
+    assert client.get("/health").status_code == 200

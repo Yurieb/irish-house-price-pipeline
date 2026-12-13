@@ -8,14 +8,17 @@ agent uses, so the API can't change any data.
 """
 
 import json
+import os
 import sys
 from datetime import date
+from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import text
+from sqlalchemy import Engine, text
 
 # the mortgage rules live in app/ and the agent in src/
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -23,10 +26,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 
 from affordability import limiting_factor, max_mortgage, max_price
 from ask import MAX_QUESTION_LENGTH, ask, reader_engine
+from db import get_engine
 from rate_limit import RateLimiter
 
 QUESTIONS_PER_CLIENT_PER_HOUR = 10
 QUESTIONS_PER_DAY = 200  # shared by every client, so the AI bill has a ceiling
+READY_TIMEOUT_SECONDS = 3  # /health/ready gives up on the database after this long
 
 app = FastAPI(
     title="Irish house prices API",
@@ -105,6 +110,38 @@ def latest_prices() -> list[dict]:
     """)
 
 
+@lru_cache(maxsize=1)
+def ready_engine() -> Engine:
+    """A connection for the readiness check only. It logs in as the same read-only user as the endpoints,
+    so it tests the exact login they use, but gives up after 3 seconds instead of hanging.
+    Made once and reused, so every check doesn't open a new connection pool."""
+    return get_engine(
+        "ASK_POSTGRES_USER",
+        "ASK_POSTGRES_PASSWORD",
+        connect_args={
+            "connect_timeout": READY_TIMEOUT_SECONDS,  # stop trying to reach the server
+            "options": f"-c statement_timeout={READY_TIMEOUT_SECONDS * 1000}",  # stop a slow query
+        },
+        pool_pre_ping=True,  # throw away connections the database has closed
+    )
+
+
+def database_is_reachable() -> bool:
+    """Run SELECT 1. Any failure (no settings, wrong password, network blocked, timeout) counts as not ready."""
+    try:
+        with ready_engine().connect() as connection:
+            connection.execute(text("select 1"))
+        return True
+    except Exception:
+        return False
+
+
+def ask_enabled() -> bool:
+    """/ask calls Amazon Bedrock, which needs AWS keys. Set ENABLE_ASK=false to switch it off,
+    for example on Azure. Read on every request so tests and settings changes take effect straight away."""
+    return os.environ.get("ENABLE_ASK", "true").strip().lower() not in {"false", "0", "no", "off"}
+
+
 # rate limiting for /ask: one limiter per client address, plus one for everybody
 client_limits: dict[str, RateLimiter] = {}
 daily_limit = RateLimiter(QUESTIONS_PER_DAY, 24 * 3600)
@@ -126,6 +163,15 @@ def check_ask_limits(client: str) -> None:
 def health() -> dict:
     """Is the API up. Doesn't touch the database, so it stays fast."""
     return {"status": "ok"}
+
+
+@app.get("/health/ready", responses={503: {"description": "The database can't be reached"}})
+def health_ready():
+    """Can the API reach the database. Runs SELECT 1 with a 3 second timeout and returns 503 if it fails,
+    so a load balancer or Azure's health check stops sending traffic to an instance that can't serve data."""
+    if database_is_reachable():
+        return {"status": "ok", "database": "ok"}
+    return JSONResponse(status_code=503, content={"status": "unavailable", "database": "unreachable"})
 
 
 @app.get("/counties", response_model=LatestPrices)
@@ -166,11 +212,16 @@ def affordability(
     }
 
 
-@app.post("/ask", response_model=AskResponse)
+@app.post("/ask", response_model=AskResponse, responses={503: {"description": "Ask the data is switched off"}})
 def ask_the_data(body: AskRequest, request: Request):
     """Ask a question in plain English. An AI agent looks up the answer with checked, read-only queries.
 
-    Limited to 10 questions an hour per client and 200 a day overall (HTTP 429 after that)."""
+    Limited to 10 questions an hour per client and 200 a day overall (HTTP 429 after that).
+    Returns 503 when the server has it switched off with ENABLE_ASK=false."""
+    # checked before the rate limits, so a switched-off server doesn't use up anyone's questions
+    if not ask_enabled():
+        raise HTTPException(503, "Ask the data is switched off on this server. "
+                                 "The other endpoints still work.")
     check_ask_limits(request.client.host if request.client else "unknown")
     result = ask(body.question)
     # through pandas' json writer so numpy numbers and dates come out as plain json

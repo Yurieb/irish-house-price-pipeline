@@ -8,3 +8,8 @@ dbt/target
 dbt/logs
 **/__pycache__
 .pytest_cache
+# not needed by either image
+.github
+.ruff_cache
+powerbi
+tests
