@@ -59,15 +59,16 @@ input from the type hints and writes interactive docs at `/docs`.
 
 | Endpoint | Returns |
 |---|---|
-| `GET /health` | `{"status": "ok"}` |
+| `GET /health` | `{"status": "ok"}`. Never touches the database, so it stays fast |
+| `GET /health/ready` | Runs `SELECT 1` on the database with a 3 second timeout. 200 if it answers, 503 if not, so a load balancer stops sending traffic to an instance that can't serve data |
 | `GET /counties` | Every county's median price and sales over the last 12 months |
 | `GET /counties/{county}/prices` | One county's median price and yearly change since 2010 (404 if unknown) |
 | `GET /affordability?income=45000&deposit=30000` | Max mortgage and price under the Central Bank rules, what limits you, and the counties within budget |
-| `POST /ask` | The agent's answer, result rows and steps (10 questions an hour per client, 429 after that) |
+| `POST /ask` | The agent's answer, result rows and steps (10 questions an hour per client, 429 after that). 503 when switched off with `ENABLE_ASK=false`, for hosts without AWS keys |
 
 It reuses the app's code rather than copying it: the mortgage rules, the agent and the rate
 limiter. It connects as the read-only database user and passes values as query parameters, so a
-county name can never change the SQL. Bad input gets a 422 automatically. 17 tests cover it,
+county name can never change the SQL. Bad input gets a 422 automatically. 36 tests cover it,
 with the database and the agent mocked.
 
 ### MCP server
@@ -270,6 +271,20 @@ docker compose up --build
 
 This starts Postgres, runs the pipeline (download, clean, load, dbt build and tests), then
 serves the app at http://localhost:8501. Press Ctrl+C to stop.
+
+### Just the API in a container
+
+`Dockerfile.api` builds an image that runs only the REST API, as a non-root user on port
+8000, ready for a cloud container host such as Azure App Service. It needs a database that already
+has the marts in it.
+
+```powershell
+docker build -f Dockerfile.api -t house-api .
+docker run -p 8000:8000 --env-file .env -e ENABLE_ASK=false house-api
+```
+
+Then open http://localhost:8000/docs. `ENABLE_ASK=false` switches off `/ask`, which needs AWS keys
+for Bedrock. `/health/ready` tells you whether the container can reach the database.
 
 ### Step by step
 
